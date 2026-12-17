@@ -188,7 +188,7 @@ enum ContextRouter {
             body = ["model": "gpt-6-luna", "input": String(decoding: (try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])) ?? Data(), as: UTF8.self),
                     "questions": RoutingQuestion.decisionsBody(questions)]
         } else {
-            body = ["model": "jev-1.13.0", "state": state, "questions": RoutingQuestion.jevBody(questions)]
+            body = ["model": "jev-1.16.0", "state": state, "questions": RoutingQuestion.jevBody(questions)]
         }
         var request = URLRequest(url: URL(string: engine == .decisions ? "https://api.openai.com/v1/decisions" : "https://api.typesafe.ai/v1/systemone")!)
         request.httpMethod = "POST"; request.timeoutInterval = 2

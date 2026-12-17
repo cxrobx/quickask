@@ -28,7 +28,7 @@ enum FollowUpCheck {
     /// or 0.93-1.00 and missed four that Haiku caught, which is why it's the fallback.
     static let cliBars: [Judge: Double] = [.claude: 0.7, .codex: 0.8]
     static let timeout: TimeInterval = 20
-    static let model = "jev-1.13.0"
+    static let model = "jev-1.16.0"
     static let questionName = "owes_user_action"
 
     static let instructions = """
