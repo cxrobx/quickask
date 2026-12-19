@@ -94,6 +94,7 @@ that Mac is unreachable, or doesn't have the folder, nothing opens.
 | Copy latest response | Command–Shift–C or a response's copy button |
 | Keep popup visible after clicking elsewhere | Pin button |
 | Paste clipboard into draft | Clipboard button or Command–V |
+| Start or stop voice mode | Mic button or Command–Shift–M |
 | Stop generation | Stop button |
 | Stop app control globally | Option–Escape |
 | Quit | Right-click menu bar icon → Quit QuickAsk |
@@ -161,12 +162,21 @@ An emergency text export can be restored explicitly when launching a fresh app:
 `open dist/QuickAsk.app --args --restore-chat /absolute/path/to/chats.json`.
 This restores the selected chat, other exported tabs, and drafts, with all requests
 stopped. It does not resume inference, pending actions, or desktop control. It is
-a manual recovery path; chats are still held in memory during normal use.
+a manual recovery path, separate from the saved recent chats.
 
-The popup includes **text chat and experimental app control**. File/image attachments, voice,
-saved chat history, and general agent tool approvals are not
-implemented. Markdown emphasis, inline code, links, and line breaks are rendered;
-full Markdown tables and fenced code highlighting are not yet implemented.
+The popup includes **text chat, voice mode, image attachments, saved recent chats and
+experimental app control**. Up to five images can be pasted or dropped onto a message; other
+file types can't be attached. The last 30 chats are kept on disk and can be reopened and
+continued. Markdown emphasis, inline code, links, tables and code blocks are rendered; code
+blocks are not syntax-highlighted.
+
+**Voice mode.** The mic button beside Send, or Command–Shift–M, starts a hands-free loop: your
+words appear in the prompt box as you speak, about a second of silence sends them, and the reply
+is spoken sentence by sentence as it streams. Then it listens again. Escape, a tap on the
+button, or 20 seconds of silence ends it. Voice is turn by turn: it doesn't listen while an
+answer or a control task is running. It needs a local speech server on this Mac (speech to text
+on port 2022, text to speech on port 8880); without one, voice mode reports that the voice
+server isn't running.
 
 ## Control an app or plugin
 
