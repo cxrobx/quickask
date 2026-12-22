@@ -119,6 +119,9 @@ struct DesktopControlE2E {
         check(click.images == 1, "A pixel action returns a fresh screenshot", "\(click.images) images")
         expect("A double click arrives as one", session.call("click_coordinates", ["x": canvas.x, "y": canvas.y, "count": 2]), "d=1 ")
         expect("A right click arrives as a right click", session.call("click_coordinates", ["x": canvas.x, "y": canvas.y, "button": "right"]), "r=1 ")
+        let scrolled = session.call("scroll", ["direction": "down", "x": canvas.x, "y": canvas.y])
+        check(!scrolled.error && state().range(of: "w=[1-9]", options: .regularExpression) != nil, "A scroll lands on the view under the point", "state “\(state())”, \(scrolled.text)")
+        session.assertUntouched("scroll")
         let drag = session.call("drag_coordinates", ["from_x": 30 * scale, "from_y": 120 * scale, "to_x": 410 * scale, "to_y": 120 * scale])
         let dragged = state().range(of: "s=(\\d+)", options: .regularExpression).flatMap { Int(state()[$0].dropFirst(2)) } ?? 0
         check(!drag.error && dragged > 90, "drag_coordinates drags a slider", "state \(state()), \(drag.text)")

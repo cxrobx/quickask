@@ -15,18 +15,20 @@ struct ControlFixture {
     }
 }
 
-/// Counts pixel clicks: a custom view with nothing in the accessibility tree to press.
+/// Counts pixel clicks and scroll gestures: a custom view with nothing in the accessibility tree to press.
 final class Canvas: NSView {
     var onClick: (Bool, Int) -> Void = { _, _ in }
     override func draw(_ dirtyRect: NSRect) { NSColor.systemTeal.setFill(); bounds.fill() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onClick(false, event.clickCount) }
     override func rightMouseDown(with event: NSEvent) { onClick(true, 1) }
+    var onScroll: () -> Void = {}
+    override func scrollWheel(with event: NSEvent) { onScroll() }
 }
 
 final class FixtureDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var window: NSWindow!
-    var presses = 0, canvasClicks = 0, doubleClicks = 0, rightClicks = 0, resets = 0, quits = 0
+    var presses = 0, canvasClicks = 0, doubleClicks = 0, rightClicks = 0, scrolls = 0, resets = 0, quits = 0
     var longList: NSWindow?
     let field = NSTextField(string: "")
     let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
@@ -64,6 +66,7 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegat
             if right { self.rightClicks += 1 } else if count >= 2 { self.doubleClicks += 1 } else { self.canvasClicks += 1 }
             self.publish()
         }
+        canvas.onScroll = { [weak self] in self?.scrolls += 1; self?.publish() }
         [button, field, slider, format, canvas].forEach(content.addSubview)
         window.contentView = content
         window.makeKeyAndOrderFront(nil)
@@ -96,10 +99,10 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegat
         longList = list
     }
 
-    @objc func reset() { presses = 0; canvasClicks = 0; doubleClicks = 0; rightClicks = 0; resets += 1; publish() }
+    @objc func reset() { presses = 0; canvasClicks = 0; doubleClicks = 0; rightClicks = 0; scrolls = 0; resets += 1; publish() }
 
-    /// `p=presses c=canvas d=double r=right s=slider x=resets q=soft quits f=format t=text`
+    /// `p=presses c=canvas d=double r=right w=scrolls s=slider x=resets q=soft quits f=format t=text`
     func publish() {
-        window.title = "p=\(presses) c=\(canvasClicks) d=\(doubleClicks) r=\(rightClicks) s=\(Int(slider.doubleValue)) x=\(resets) q=\(quits) f=\(format.titleOfSelectedItem ?? "") t=\(field.stringValue)"
+        window.title = "p=\(presses) c=\(canvasClicks) d=\(doubleClicks) r=\(rightClicks) w=\(scrolls) s=\(Int(slider.doubleValue)) x=\(resets) q=\(quits) f=\(format.titleOfSelectedItem ?? "") t=\(field.stringValue)"
     }
 }

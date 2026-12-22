@@ -89,22 +89,21 @@ enum BackgroundInput {
     /// A click (or double click) at a screen point in points, in `window` of `pid`.
     static func click(pid: pid_t, window: UInt32, at point: CGPoint, button: Button = .left, count: Int = 1) {
         focus(pid: pid, window: window)
-        let group = clickGroup()
+        let group = clickGroup(), origin = stampOrigin(window: window)
         // A move primes AppKit's cursor tracking; a background NSView ignores a down without it.
-        post(mouse(.mouseMoved, at: point, button: .left), pid: pid, window: window, phase: 2, clickState: 0, button: 0, group: group)
+        post(mouse(.mouseMoved, at: point, button: .left), pid: pid, window: window, phase: 2, clickState: 0, button: 0, group: group, origin: origin)
         usleep(15_000)
         if button == .left {
             // An off-screen click satisfies Chromium's user-activation gate without hitting anything.
-            let away = CGPoint(x: -1, y: -1)
-            post(mouse(.leftMouseDown, at: away, button: .left), pid: pid, window: window, phase: 1, clickState: 1, button: 0, group: group)
+            post(mouse(.leftMouseDown, at: offScreen, button: .left), pid: pid, window: window, phase: 1, clickState: 1, button: 0, group: group, origin: origin)
             usleep(1_000)
-            post(mouse(.leftMouseUp, at: away, button: .left), pid: pid, window: window, phase: 2, clickState: 1, button: 0, group: group)
+            post(mouse(.leftMouseUp, at: offScreen, button: .left), pid: pid, window: window, phase: 2, clickState: 1, button: 0, group: group, origin: origin)
             usleep(100_000)
         }
         for state in 1...min(max(count, 1), 2) {
-            post(mouse(button.down, at: point, button: button.mouse), pid: pid, window: window, phase: 3, clickState: Int64(state), button: button.number, group: group)
+            post(mouse(button.down, at: point, button: button.mouse), pid: pid, window: window, phase: 3, clickState: Int64(state), button: button.number, group: group, origin: origin)
             usleep(button == .left ? 1_000 : 28_000)
-            post(mouse(button.up, at: point, button: button.mouse), pid: pid, window: window, phase: 3, clickState: Int64(state), button: button.number, group: group)
+            post(mouse(button.up, at: point, button: button.mouse), pid: pid, window: window, phase: 3, clickState: Int64(state), button: button.number, group: group, origin: origin)
             if state < count { usleep(80_000) }
         }
     }
@@ -114,23 +113,23 @@ enum BackgroundInput {
     private static func clickGroup() -> Int64 { Int64(DispatchTime.now().uptimeNanoseconds % 1_000_000_000) }
 
     static func hover(pid: pid_t, window: UInt32, at point: CGPoint) {
-        post(mouse(.mouseMoved, at: point, button: .left), pid: pid, window: window, phase: 2, clickState: 0, button: 0, group: 0)
+        post(mouse(.mouseMoved, at: point, button: .left), pid: pid, window: window, phase: 2, clickState: 0, button: 0, group: clickGroup(), origin: stampOrigin(window: window))
     }
 
     /// Press at `from`, move in steps, release at `to`. `stillValid` is checked between steps.
     static func drag(pid: pid_t, window: UInt32, from: CGPoint, to: CGPoint, stillValid: () throws -> Void) rethrows {
         focus(pid: pid, window: window)
-        let group = clickGroup()
-        post(mouse(.mouseMoved, at: from, button: .left), pid: pid, window: window, phase: 2, clickState: 0, button: 0, group: group, subtype: 0)
+        let group = clickGroup(), origin = stampOrigin(window: window)
+        post(mouse(.mouseMoved, at: from, button: .left), pid: pid, window: window, phase: 2, clickState: 0, button: 0, group: group, origin: origin, subtype: 0)
         usleep(15_000)
-        post(mouse(.leftMouseDown, at: from, button: .left), pid: pid, window: window, phase: 3, clickState: 1, button: 0, group: group, subtype: 0)
+        post(mouse(.leftMouseDown, at: from, button: .left), pid: pid, window: window, phase: 3, clickState: 1, button: 0, group: group, origin: origin, subtype: 0)
         var current = from
-        defer { post(mouse(.leftMouseUp, at: current, button: .left), pid: pid, window: window, phase: 3, clickState: 1, button: 0, group: group, subtype: 0) }
+        defer { post(mouse(.leftMouseUp, at: current, button: .left), pid: pid, window: window, phase: 3, clickState: 1, button: 0, group: group, origin: origin, subtype: 0) }
         for step in 1...20 {
             try stillValid()
             let t = Double(step) / 20
             current = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
-            post(mouse(.leftMouseDragged, at: current, button: .left), pid: pid, window: window, phase: 3, clickState: 1, button: 0, group: group, subtype: 0)
+            post(mouse(.leftMouseDragged, at: current, button: .left), pid: pid, window: window, phase: 3, clickState: 1, button: 0, group: group, origin: origin, subtype: 0)
             usleep(12_000)
         }
     }
@@ -139,7 +138,8 @@ enum BackgroundInput {
     static func scroll(pid: pid_t, window: UInt32, at point: CGPoint, dx: Int32, dy: Int32) {
         guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: -dy, wheel2: -dx, wheel3: 0) else { return }
         event.location = point
-        stamp(event, pid: pid, window: window)
+        // No gesture group here, so every release reads the stamp as the point in the window.
+        stamp(event, pid: pid, window: window, origin: windowOrigin(window))
         deliver(event, pid: pid, authenticated: false)
     }
 
@@ -149,24 +149,45 @@ enum BackgroundInput {
         return event
     }
 
-    private static func post(_ event: CGEvent?, pid: pid_t, window: UInt32, phase: Int64, clickState: Int64, button: Int64, group: Int64, subtype: Int64 = 3) {
+    private static func post(_ event: CGEvent?, pid: pid_t, window: UInt32, phase: Int64, clickState: Int64, button: Int64, group: Int64, origin: CGPoint?, subtype: Int64 = 3) {
         guard let event else { return }
         let raw = Unmanaged.passUnretained(event).toOpaque()
         set(event, raw, 0, phase)
         set(event, raw, 1, clickState)
         set(event, raw, 3, button)
         set(event, raw, 7, subtype)
-        if group != 0 { set(event, raw, 58, group) }
-        stamp(event, pid: pid, window: window)
+        set(event, raw, 58, group)
+        stamp(event, pid: pid, window: window, origin: origin)
         deliver(event, pid: pid, authenticated: false)
     }
 
-    /// Routing fields: the target pid (Chromium's synthetic-event filter) and the window.
-    private static func stamp(_ event: CGEvent, pid: pid_t, window: UInt32) {
+    /// The off-screen point of the primer click.
+    static let offScreen = CGPoint(x: -1, y: -1)
+
+    /// What `CGEventSetWindowLocation` carries. macOS 27 hands it to the app as the point in the
+    /// window (from its top-left); earlier releases convert the screen point themselves, but only for
+    /// events with a gesture group (field 58). The wrong one lands shifted by the window's origin.
+    static func windowLocation(of point: CGPoint, origin: CGPoint) -> CGPoint {
+        point == offScreen ? point : CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+    }
+
+    /// The origin `windowLocation` subtracts for grouped events, read once per gesture: the
+    /// window's on macOS 27+, zero before. Nil when the window is gone.
+    private static func stampOrigin(window: UInt32) -> CGPoint? {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? windowOrigin(window) : .zero
+    }
+
+    private static func windowOrigin(_ window: UInt32) -> CGPoint? {
+        let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]]
+        return (list?.first?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }?.origin
+    }
+
+    /// Routing fields: the target pid (Chromium's synthetic-event filter), the window and the point in it.
+    private static func stamp(_ event: CGEvent, pid: pid_t, window: UInt32, origin: CGPoint?) {
         let raw = Unmanaged.passUnretained(event).toOpaque()
         set(event, raw, 40, Int64(pid))
         if window != 0 { for field: UInt32 in [51, 91, 92] { set(event, raw, field, Int64(window)) } }
-        setWindowLocation?(raw, event.location)
+        if let origin { setWindowLocation?(raw, windowLocation(of: event.location, origin: origin)) }
     }
 
     private static func set(_ event: CGEvent, _ raw: UnsafeMutableRawPointer, _ field: UInt32, _ value: Int64) {
