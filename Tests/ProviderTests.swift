@@ -373,6 +373,9 @@ struct ProviderTests {
         try await verifyChatHistory { condition, name in check(condition, name) }
         try verifyStatusFeed { condition, name in check(condition, name) }
         try verifyVoice { condition, name in check(condition, name) }
+        let instantDefaults = "QuickAsk.instant-tests.\(UUID().uuidString)"
+        await verifyInstantCommands(preferences: UserDefaults(suiteName: instantDefaults)!) { condition, name in check(condition, name) }
+        UserDefaults.standard.removePersistentDomain(forName: instantDefaults)
         let codex = EventDecoder(provider: .codex)
         event(#"{"type":"item.updated","item":{"id":"a","type":"agent_message","text":"Hi"}}"#, into: codex)
         event(#"{"type":"item.completed","item":{"id":"a","type":"agent_message","text":"Hi 🌍"}}"#, into: codex)

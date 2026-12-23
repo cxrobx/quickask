@@ -35,6 +35,8 @@ final class VoiceController: ObservableObject {
     private var loop: Task<Void, Never>?
     /// The user pressed Return mid-utterance: their send stands, and its reply is spoken.
     private var sentByHand = false
+    /// Instant commands already named in the footer.
+    private var announcedInstants = 0
     /// Each reply's text as the provider streams it, ahead of the paced on-screen reveal.
     private var streamed: [UUID: String] = [:]
 
@@ -51,6 +53,7 @@ final class VoiceController: ObservableObject {
         guard loop == nil, let model else { return }
         if model.busy { model.status = "Wait for this answer to finish, then start voice."; return }
         phase = .waiting
+        announcedInstants = model.instantsDone
         model.voiceActive = true
         loop = Task { [weak self] in
             await self?.run()
@@ -71,7 +74,7 @@ final class VoiceController: ObservableObject {
         level = 0
         if phase != .off, let model {
             model.voiceActive = false
-            if ["Listening…", "Transcribing…"].contains(model.status) || model.status.hasPrefix("Voice is waiting") { model.status = "Voice off" }
+            if model.status.hasSuffix("Listening…") || model.status == "Transcribing…" || model.status.hasPrefix("Voice is waiting") { model.status = "Voice off" }
         }
         phase = .off
     }
@@ -85,7 +88,7 @@ final class VoiceController: ObservableObject {
         }
         while !Task.isCancelled, let model {
             guard await takeFloor() else { return }
-            let before = Set(model.messages.map(\.id))
+            let before = Set(model.messages.map(\.id)), instants = model.instantsDone
             let heard: String?
             do { heard = try await listen(into: model) } catch {
                 say(error.localizedDescription); return
@@ -100,7 +103,7 @@ final class VoiceController: ObservableObject {
                 model.send()
             }
             phase = .thinking
-            await speakReply(after: before, in: model)
+            await speakReply(after: before, instants: instants, in: model)
             guard !Task.isCancelled else { return }
         }
     }
@@ -118,7 +121,10 @@ final class VoiceController: ObservableObject {
 
     private func listen(into model: AppModel) async throws -> String? {
         phase = .listening
-        say("Listening…")
+        // After an instant command the footer keeps saying what it did; there was no reply to hear.
+        let instants = model.instantsDone
+        say(instants > announcedInstants ? "\(model.lastInstant) · Listening…" : "Listening…")
+        announcedInstants = instants
         model.draft = ""
         let socket = LiveSocket(url: Self.liveURL) { [weak self, weak model] final, draft in
             Task { @MainActor in
@@ -143,8 +149,12 @@ final class VoiceController: ObservableObject {
                 socket.cancel()
                 throw VoiceError("QuickAsk hears only silence: allow the microphone in System Settings › Privacy & Security › Microphone.")
             }
-            if model.busy { socket.cancel(); sentByHand = true; return nil }
+            // An instant command sent by hand can be over before the next look.
+            if model.busy || model.instantsDone != instants { socket.cancel(); sentByHand = true; return nil }
             if gate.ended || elapsed > Self.maxUtterance { break }
+            // The words so far are a whole command: a short pause sends it. The final transcript still
+            // decides, so words the last partial missed make it an ordinary message.
+            if gate.quiet >= SpeechGate.silenceAfterCommand, model.isInstant(model.draft) { break }
             if !gate.started && elapsed > Self.noSpeechTimeout { socket.cancel(); return nil }
         }
         level = 0
@@ -154,11 +164,13 @@ final class VoiceController: ObservableObject {
     }
 
     /// Speaks the new reply's sentences as they appear, then waits for the audio to finish.
-    private func speakReply(after before: Set<UUID>, in model: AppModel) async {
+    private func speakReply(after before: Set<UUID>, instants: Int, in model: AppModel) async {
         var spoken = 0, holding = false
         let begun = Date()
         defer { if holding { conch.release() }; streamed.removeAll() }
         while !Task.isCancelled {
+            // An instant command answers with what it did, not with a reply.
+            if model.instantsDone != instants { return }
             let reply = model.messages.last { $0.role == "assistant" && !before.contains($0.id) }
             let done = reply.map { $0.complete && !model.busy } ?? (!model.busy && Date().timeIntervalSince(begun) > 3)
             if let reply {
@@ -342,6 +354,8 @@ final class VoiceConch {
 /// from the first 0.3 s, so a quiet room and a noisy one both work.
 final class SpeechGate: @unchecked Sendable {
     static let silenceToEnd: TimeInterval = 1.0
+    /// Silence that ends an utterance which is already a whole instant command.
+    static let silenceAfterCommand: TimeInterval = 0.3
     private let lock = NSLock()
     private var floorSamples: [Float] = []
     private var floor: Float?
@@ -373,6 +387,12 @@ final class SpeechGate: @unchecked Sendable {
                 if let quietSince, Date().timeIntervalSince(quietSince) >= Self.silenceToEnd { ended = true }
             }
         }
+    }
+
+    /// Seconds of silence since the last speech; 0 while talking, and before any.
+    var quiet: TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        return started ? quietSince.map { Date().timeIntervalSince($0) } ?? 0 : 0
     }
 
     /// macOS gives a denied mic silent zeros rather than an error.

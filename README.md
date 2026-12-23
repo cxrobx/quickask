@@ -178,6 +178,23 @@ answer or a control task is running. It needs a local speech server on this Mac 
 on port 2022, text to speech on port 8880); without one, voice mode reports that the voice
 server isn't running.
 
+## Instant commands
+
+Turn on **Settings › Instant commands** and these run at once in the app behind the popup, with no model,
+no screen capture and no **Control app**: scroll up or down, scroll to the top or bottom, next or previous
+tab, new tab, go back or forward, reload, zoom in, out or back to actual size. The footer says what ran;
+the chat stays empty.
+
+- The whole message has to be the command. "Scroll down to pricing" goes to the model, as does anything
+  said once a chat has messages, where "go back" may mean the conversation. With Control app on, instant
+  commands work in any chat, whatever the setting.
+- Nothing on the list closes, quits, deletes, sends, saves or types. Reload works only in browsers.
+- They use the app's own menu command where there is one, a browser's usual shortcut otherwise, and wheel
+  events for scrolling. Your cursor, front app and typing stay put; Chrome alone comes forward for a new tab.
+- In voice mode a whole command goes after 0.3 s of silence rather than 1 s.
+- The list is `Sources/QuickAsk/InstantCommand.swift`. `bash scripts/e2e-instant.sh` checks every command
+  in a fixture app and in throwaway Chrome and Zen profiles; the screen must be unlocked.
+
 ## Control an app or plugin
 
 1. Bring the app you want help with to the foreground. For an audio plugin, open

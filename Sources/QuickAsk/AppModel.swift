@@ -78,6 +78,13 @@ final class AppModel: ObservableObject {
     @Published var routingThreshold: Double { didSet { preferences.set(routingThreshold, forKey: "routingThreshold") } }
     /// Ask after each answer whether the chat is still on you (FollowUpCheck).
     @Published var followUpCheck: Bool { didSet { preferences.set(followUpCheck, forKey: "followUpCheck") } }
+    /// Instant commands (InstantCommand) without turning Control app on. Off until you ask for it.
+    @Published var instantCommands: Bool { didSet { preferences.set(instantCommands, forKey: "instantCommands") } }
+    /// How many have finished, and what the last one reported: voice mode has no reply to wait for.
+    private(set) var instantsDone = 0
+    private(set) var lastInstant = ""
+    /// Runs one. Tests replace it so nothing is driven.
+    var runInstant: @Sendable (InstantCommand, ContextWindow) throws -> Void = { try InstantRunner.run($0, in: $1) }
     @Published var cxmailMCPPath: String { didSet { preferences.set(cxmailMCPPath, forKey: "cxmailMCPPath") } }
     @Published var cxtasksMCPPath: String { didSet { preferences.set(cxtasksMCPPath, forKey: "cxtasksMCPPath") } }
     @Published var meetingcopilotMCPPath: String { didSet { preferences.set(meetingcopilotMCPPath, forKey: "meetingcopilotMCPPath") } }
@@ -139,6 +146,7 @@ final class AppModel: ObservableObject {
         routingEngine = preferences.string(forKey: "routingEngine") ?? "decisions"
         routingThreshold = preferences.object(forKey: "routingThreshold") as? Double ?? 0.90
         followUpCheck = preferences.object(forKey: "followUpCheck") as? Bool ?? true
+        instantCommands = preferences.bool(forKey: "instantCommands")
         cxmailMCPPath = preferences.string(forKey: "cxmailMCPPath") ?? ""
         cxtasksMCPPath = preferences.string(forKey: "cxtasksMCPPath") ?? ""
         meetingcopilotMCPPath = preferences.string(forKey: "meetingcopilotMCPPath") ?? ""
@@ -211,6 +219,10 @@ final class AppModel: ObservableObject {
         if !taskReview && !herdrReview, let path = Self.cdTarget(in: draft) { changeDirectory(to: path); return }
         if let directory, !Self.isDirectory(directory) {
             status = "\(directory.path) is gone. Send !cd with another folder, or !cd alone to go back to your home folder."; focusToken += 1; return
+        }
+        if !taskReview && !herdrReview, let command = InstantCommand.match(draft) {
+            refreshScreenContext?()
+            if instantAllowed { startInstant(command); return }
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let shownPage = MarkdownBlocks.latestPage(in: messages.last(where: { $0.role == "assistant" && $0.complete }).map { [$0.text] } ?? [])
@@ -340,6 +352,41 @@ final class AppModel: ObservableObject {
                 await self.answer(plan, snapshot: snapshot, windows: windows, displayID: displayID, run: run, turn: turn)
             }
         }
+    }
+
+    /// Whether an instant command may run now, in the tab showing and the app behind the popup.
+    private var instantAllowed: Bool {
+        InstantCommand.Permission(setting: instantCommands, control: controlEnabled, choice: contextChoice, attachments: attachments.count,
+                                  emptyChat: messages.isEmpty, inFolder: directory != nil, bundleID: candidateWindow?.bundleID).allowed
+    }
+    /// Voice mode asks about the words so far, to send a command after a shorter silence.
+    func isInstant(_ text: String) -> Bool { InstantCommand.match(text) != nil && instantAllowed }
+
+    /// Runs one in the app behind the popup, off the main thread: an app can take a second to answer.
+    /// It leaves no message in the chat; the footer says what happened.
+    private func startInstant(_ command: InstantCommand) {
+        guard let window = candidateWindow else {
+            draft = ""; reportInstant("No app window here to control."); return
+        }
+        guard !runs.values.contains(where: \.control) else {
+            status = "Another tab is controlling an app. Stop it or let it finish first."; return
+        }
+        draft = ""; error = nil; needsContextChoice = false
+        let run = begin(control: true), perform = runInstant
+        status = "\(command.title) · \(window.appName)…"
+        run.routing = Task { [weak self] in
+            let failure: String? = await Task.detached(priority: .userInitiated) {
+                do { try perform(command, window); return nil } catch { return error.localizedDescription }
+            }.value
+            guard let self, self.isCurrent(run) else { return }
+            // Not endRun: nothing was said, so there is no chat to save, mark unread or check.
+            self.runs[run.sessionID] = nil
+            self.reportInstant(failure ?? "\(command.title) · \(window.appName)")
+        }
+    }
+    private func reportInstant(_ outcome: String) {
+        lastInstant = outcome; instantsDone += 1; status = outcome
+        focusToken += 1
     }
 
     private func finishRouting(_ run: Run) {

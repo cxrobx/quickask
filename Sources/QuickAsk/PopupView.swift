@@ -969,6 +969,12 @@ struct PopupView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
+                Toggle("Instant commands", isOn: $model.instantCommands)
+                    .toggleStyle(.switch).controlSize(.small).font(appFont(size: 12))
+                Text("In an empty chat, “scroll down”, “next tab”, “go back”, “reload” or “zoom in” runs at once in the app behind QuickAsk, without turning on Control app and without a model. Only a short list of harmless commands: nothing that closes, deletes, sends or types. In voice mode they go after a shorter pause. Needs Accessibility.")
+                    .font(appFont(size: 11)).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 8) {
                 Toggle("Flag chats still on me", isOn: $model.followUpCheck)
                     .toggleStyle(.switch).controlSize(.small).font(appFont(size: 12))
                 Text("After each answer, asks Claude on Haiku (else Codex) whether you still owe a next step, run bare with no tools or MCP servers. Jev with TYPESAFE_API_KEY answers only when neither CLI does. Only the text of your last question and the answer is sent, never images or screen context. If you do, the chat gets a blue ring in Recent chats. Right-click a chat to change it.")

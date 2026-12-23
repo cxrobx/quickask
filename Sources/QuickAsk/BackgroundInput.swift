@@ -108,6 +108,17 @@ enum BackgroundInput {
         }
     }
 
+    /// Makes the window key and has its app take notice, without clicking anything in it: the same
+    /// off-screen click that opens `click`. Chrome keeps its window commands disabled, and drops their
+    /// shortcuts, after the focus record alone (2026-12-23).
+    static func wake(pid: pid_t, window: UInt32) {
+        focus(pid: pid, window: window)
+        let group = clickGroup(), origin = stampOrigin(window: window)
+        post(mouse(.leftMouseDown, at: offScreen, button: .left), pid: pid, window: window, phase: 1, clickState: 1, button: 0, group: group, origin: origin)
+        usleep(1_000)
+        post(mouse(.leftMouseUp, at: offScreen, button: .left), pid: pid, window: window, phase: 2, clickState: 1, button: 0, group: group, origin: origin)
+    }
+
     /// One id for every event of a gesture, so WindowServer and Chromium coalesce it; kept under
     /// a second's worth of nanoseconds, the range real gestures use.
     private static func clickGroup() -> Int64 { Int64(DispatchTime.now().uptimeNanoseconds % 1_000_000_000) }
